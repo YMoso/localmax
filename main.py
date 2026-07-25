@@ -490,8 +490,8 @@ def plot_laboratory_signal(values, color, peak=None, rectangular=False):
     value_max = float(values.max())
     value_range = value_max - value_min or 1.0
 
-    ax.set_xlabel("", fontsize=12, color="#000000", labelpad=8)
-    ax.set_ylabel("", fontsize=12, color="#000000", labelpad=8)
+    ax.set_xlabel("Sample index", fontsize=12, color="#000000", labelpad=8)
+    ax.set_ylabel("Amplitude", fontsize=12, color="#000000", labelpad=8)
     ax.set_xlim(-0.5, len(values) - 0.5)
     ax.set_ylim(value_min - value_range * 0.12, value_max + value_range * 0.12)
     ax.grid(True, color="#D9D9D9", linewidth=0.8, alpha=0.65)
@@ -722,12 +722,12 @@ elif tab_laboratory.open:
 
             noise_type = st.selectbox(
                 "Noise type",
-                ["Gaussian", "Uniform", "Laplacian"],
+                ["Gaussian", "Uniform", "Laplacian (heavy-tailed)"],
                 key="laboratory_noise_type",
             )
 
             target_snr_db = st.slider(
-                "SNR",
+                "Target SNR (dB)",
                 min_value=-10.0,
                 max_value=40.0,
                 value=15.0,
@@ -802,6 +802,29 @@ elif tab_laboratory.open:
             )
             st.pyplot(noisy_figure, clear_figure=True, width="stretch")
             plt.close(noisy_figure)
+
+            noisy_signal_csv = pd.DataFrame(
+                {"number": np.round(noisy_signal, 6)}
+            ).to_csv(index=False).encode("utf-8")
+
+            st.download_button(
+                "Download noisy values as CSV",
+                data=noisy_signal_csv,
+                file_name="noisy_signal.csv",
+                mime="text/csv",
+                key="download_laboratory_noisy_signal",
+            )
+
+            copyable_noisy_values = "\n".join(
+                f"{value:.6f}" for value in noisy_signal
+            )
+
+            with st.expander("Copy noisy values"):
+                st.code(
+                    copyable_noisy_values,
+                    language=None,
+                    wrap_lines=False,
+                )
 
             if laboratory_peak is not None:
                 st.caption(
