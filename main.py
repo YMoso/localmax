@@ -47,6 +47,179 @@ def create_200_point_example():
     return np.round(values, 3).tolist()
 
 
+def get_pulse_geometry(width, edge_fraction):
+    maximum_edge_length = max(1, (width - 1) // 2)
+    edge_length = max(1, round(width * edge_fraction))
+    edge_length = min(edge_length, maximum_edge_length)
+    plateau_length = width - 2 * edge_length
+    return edge_length, plateau_length
+
+
+def create_gradual_pulse(length, start, width, amplitude, edge_fraction):
+    """Create a pulse with point-by-point rising and falling edges."""
+    signal = np.zeros(length, dtype=float)
+    edge_length, plateau_length = get_pulse_geometry(width, edge_fraction)
+
+    rise_start = start
+    plateau_start = rise_start + edge_length
+    fall_start = plateau_start + plateau_length
+    pulse_end = start + width
+
+    signal[rise_start:plateau_start] = np.linspace(
+        0.0,
+        amplitude,
+        edge_length,
+        endpoint=False,
+    )
+    signal[plateau_start:fall_start] = amplitude
+    signal[fall_start:pulse_end] = np.linspace(
+        amplitude,
+        0.0,
+        edge_length,
+        endpoint=True,
+    )
+
+    return signal
+
+
+def create_notched_pulse(
+    length,
+    start,
+    width,
+    amplitude,
+    edge_fraction,
+    notch_width_fraction,
+    notch_depth_fraction,
+):
+    """Create a gradual pulse with a V-shaped drop in its plateau."""
+    signal = create_gradual_pulse(
+        length,
+        start,
+        width,
+        amplitude,
+        edge_fraction,
+    )
+    edge_length, plateau_length = get_pulse_geometry(width, edge_fraction)
+    plateau_start = start + edge_length
+    plateau_end = plateau_start + plateau_length
+
+    notch_width = max(1, round(width * notch_width_fraction))
+    notch_width = min(notch_width, plateau_length)
+    notch_start = plateau_start + (plateau_length - notch_width) // 2
+    notch_end = notch_start + notch_width
+
+    if notch_width == 1:
+        notch_shape = np.ones(1)
+    else:
+        notch_axis = np.linspace(-1.0, 1.0, notch_width)
+        notch_shape = 1.0 - np.abs(notch_axis)
+
+    signal[notch_start:notch_end] = amplitude * (
+        1.0 - notch_depth_fraction * notch_shape
+    )
+
+    return signal
+
+
+def create_precursor_notched_pulse(
+    length,
+    start,
+    width,
+    amplitude,
+    edge_fraction,
+    notch_width_fraction,
+    notch_depth_fraction,
+    spike_count,
+    spike_height_fraction,
+):
+    """Add small precursor spikes before the main notched pulse."""
+    signal = create_notched_pulse(
+        length,
+        start,
+        width,
+        amplitude,
+        edge_fraction,
+        notch_width_fraction,
+        notch_depth_fraction,
+    )
+
+    if spike_count <= 0 or start < 6:
+        return signal
+
+    first_center = max(2, round(start * 0.15))
+    last_center = max(first_center, start - 3)
+    spike_centers = np.linspace(
+        first_center,
+        last_center,
+        spike_count,
+        dtype=int,
+    )
+    height_pattern = np.linspace(0.75, 1.0, spike_count)
+
+    for center, height_scale in zip(spike_centers, height_pattern):
+        spike_height = amplitude * spike_height_fraction * height_scale
+        left = max(0, center - 2)
+        right = min(length, center + 3)
+        local_x = np.arange(left, right)
+        triangular_shape = np.maximum(0.0, 1.0 - np.abs(local_x - center) / 2.0)
+        signal[left:right] += spike_height * triangular_shape
+
+    return signal
+
+
+def compare_detected_interval(peak, true_start, true_end):
+    if peak is None:
+        return None
+
+    detected_start = peak["input_start_index"]
+    detected_end = peak["input_end_index"] + 1
+    intersection = max(
+        0,
+        min(true_end, detected_end) - max(true_start, detected_start),
+    )
+    union = max(true_end, detected_end) - min(true_start, detected_start)
+
+    return {
+        "detected_start": detected_start,
+        "detected_end": detected_end,
+        "start_error": detected_start - true_start,
+        "end_error": detected_end - true_end,
+        "overlap": intersection / union if union else 0.0,
+    }
+
+
+def add_noise_at_snr(signal, noise_type, target_snr_db, seed):
+    """Add noise and scale it to the requested signal-to-noise ratio."""
+    rng = np.random.default_rng(seed)
+
+    if noise_type == "Gaussian":
+        raw_noise = rng.normal(0.0, 1.0, len(signal))
+    elif noise_type == "Uniform":
+        raw_noise = rng.uniform(-1.0, 1.0, len(signal))
+    else:
+        raw_noise = rng.laplace(0.0, 1.0, len(signal))
+
+    signal_power = float(np.mean(signal * signal))
+    raw_noise_power = float(np.mean(raw_noise * raw_noise))
+    target_noise_power = signal_power / (10.0 ** (target_snr_db / 10.0))
+
+    if raw_noise_power == 0.0:
+        scaled_noise = np.zeros_like(signal)
+    else:
+        scale = np.sqrt(target_noise_power / raw_noise_power)
+        scaled_noise = raw_noise * scale
+
+    noisy_signal = signal + scaled_noise
+    measured_noise_power = float(np.mean(scaled_noise * scaled_noise))
+
+    if measured_noise_power == 0.0:
+        measured_snr_db = float("inf")
+    else:
+        measured_snr_db = 10.0 * np.log10(signal_power / measured_noise_power)
+
+    return noisy_signal, scaled_noise, measured_snr_db
+
+
 def edit_numbers_table(numbers, key):
     if len(numbers) >= MAX_EDITABLE_ROWS:
         st.info(
@@ -266,16 +439,99 @@ def plot_input_with_peak_range(numbers, peak):
     return fig
 
 
+def plot_laboratory_signal(values, color, peak=None, rectangular=False):
+    values = np.asarray(values, dtype=float)
+    x_values = np.arange(len(values))
+
+    fig, ax = plt.subplots(figsize=(11, 3.4), dpi=120)
+    fig.patch.set_facecolor("white")
+    ax.set_facecolor("white")
+
+    if rectangular:
+        ax.step(
+            x_values,
+            values,
+            where="post",
+            color=color,
+            linewidth=2.0,
+            zorder=2,
+        )
+    else:
+        ax.plot(
+            x_values,
+            values,
+            color=color,
+            linewidth=1.35,
+            zorder=2,
+        )
+
+    if peak is not None:
+        peak_start = peak["input_start_index"]
+        peak_end = peak["input_end_index"] + 1
+        ax.axvspan(
+            peak_start,
+            peak_end,
+            color="#ED7D31",
+            alpha=0.16,
+            zorder=1,
+        )
+
+        for boundary in (peak_start, peak_end):
+            ax.axvline(
+                boundary,
+                color="#A6A6A6",
+                linewidth=0.9,
+                linestyle=(0, (4, 4)),
+                alpha=0.7,
+                zorder=1,
+            )
+
+    value_min = float(values.min())
+    value_max = float(values.max())
+    value_range = value_max - value_min or 1.0
+
+    ax.set_xlabel("", fontsize=12, color="#000000", labelpad=8)
+    ax.set_ylabel("", fontsize=12, color="#000000", labelpad=8)
+    ax.set_xlim(-0.5, len(values) - 0.5)
+    ax.set_ylim(value_min - value_range * 0.12, value_max + value_range * 0.12)
+    ax.grid(True, color="#D9D9D9", linewidth=0.8, alpha=0.65)
+    ax.set_axisbelow(True)
+    ax.tick_params(
+        axis="both",
+        labelsize=10,
+        colors="#000000",
+        width=1.5,
+        length=5,
+    )
+
+    ax.spines["left"].set_color("#000000")
+    ax.spines["bottom"].set_color("#000000")
+    ax.spines["left"].set_linewidth(1.8)
+    ax.spines["bottom"].set_linewidth(1.8)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+
+    fig.tight_layout()
+    return fig
+
+
 st.set_page_config(page_title="LocalMax", layout="wide")
 
-tab_10, tab_200, tab_paste, tab_csv = st.tabs(
-    ["10-value example", "200-point example", "Paste values", "Upload CSV"],
+tab_10, tab_200, tab_paste, tab_csv, tab_laboratory = st.tabs(
+    [
+        "10-value example",
+        "200-point example",
+        "Paste values",
+        "Upload CSV",
+        "Signal laboratory",
+    ],
     default="10-value example",
     key="input_tab",
     on_change="rerun",
 )
 
 numbers = []
+signal_laboratory_active = False
 
 if tab_10.open:
     with tab_10:
@@ -333,6 +589,235 @@ elif tab_csv.open:
         selected_column = st.selectbox("Choose numeric column", numeric_columns)
         loaded_numbers = uploaded_df[selected_column].dropna().astype(float).tolist()
         numbers = edit_numbers_table(loaded_numbers, key="csv_editor")
+
+elif tab_laboratory.open:
+    signal_laboratory_active = True
+
+    with tab_laboratory:
+        plot_column, settings_column = st.columns(
+            [3.2, 1.15],
+            gap="large",
+            vertical_alignment="top",
+        )
+
+        with settings_column:
+            signal_type = st.selectbox(
+                "Signal type",
+                [
+                    "Gradual pulse",
+                    "Notched pulse",
+                    "Precursor spikes with notched pulse",
+                ],
+                key="laboratory_signal_type",
+            )
+
+            signal_length = st.slider(
+                "Signal length",
+                min_value=50,
+                max_value=500,
+                value=200,
+                step=10,
+                key="laboratory_length",
+            )
+
+            pulse_width_percent = st.slider(
+                "Pulse width (% of signal)",
+                min_value=5,
+                max_value=49,
+                value=30,
+                step=1,
+                key="laboratory_width_percent",
+            )
+
+            pulse_width = max(
+                3,
+                round(signal_length * pulse_width_percent / 100.0),
+            )
+
+            edge_percent = st.slider(
+                "Rise/fall length (% of pulse)",
+                min_value=5,
+                max_value=45,
+                value=20,
+                step=5,
+                key="laboratory_edge_percent",
+            )
+
+            notch_width_percent = 15
+            notch_depth_percent = 60
+            spike_count = 4
+            spike_height_percent = 25
+
+            if signal_type != "Gradual pulse":
+                notch_width_percent = st.slider(
+                    "Notch width (% of pulse)",
+                    min_value=5,
+                    max_value=30,
+                    value=15,
+                    step=1,
+                    key="laboratory_notch_width",
+                )
+                notch_depth_percent = st.slider(
+                    "Notch depth (%)",
+                    min_value=10,
+                    max_value=100,
+                    value=60,
+                    step=5,
+                    key="laboratory_notch_depth",
+                )
+
+            if signal_type == "Precursor spikes with notched pulse":
+                spike_count = st.slider(
+                    "Number of precursor spikes",
+                    min_value=2,
+                    max_value=8,
+                    value=4,
+                    step=1,
+                    key="laboratory_spike_count",
+                )
+                spike_height_percent = st.slider(
+                    "Precursor height (% of pulse)",
+                    min_value=5,
+                    max_value=45,
+                    value=25,
+                    step=5,
+                    key="laboratory_spike_height",
+                )
+
+            maximum_start = signal_length - pulse_width
+            minimum_start = 0
+
+            if signal_type == "Precursor spikes with notched pulse":
+                minimum_start = min(
+                    maximum_start,
+                    max(
+                        8,
+                        spike_count * 3 + 4,
+                        round(signal_length * 0.15),
+                    ),
+                )
+
+            default_start = min(
+                max(minimum_start, round(signal_length * 0.20)),
+                maximum_start,
+            )
+
+            pulse_start = st.slider(
+                "Pulse start index",
+                min_value=minimum_start,
+                max_value=maximum_start,
+                value=default_start,
+                step=1,
+                key=f"laboratory_start_{signal_type}",
+            )
+
+            amplitude = st.number_input(
+                "Pulse amplitude",
+                min_value=0.1,
+                max_value=100.0,
+                value=10.0,
+                step=0.5,
+                key="laboratory_amplitude",
+            )
+
+            noise_type = st.selectbox(
+                "Noise type",
+                ["Gaussian", "Uniform", "Laplacian"],
+                key="laboratory_noise_type",
+            )
+
+            target_snr_db = st.slider(
+                "SNR",
+                min_value=-10.0,
+                max_value=40.0,
+                value=15.0,
+                step=1.0,
+                key="laboratory_snr",
+            )
+
+            random_seed = st.number_input(
+                "Random seed",
+                min_value=0,
+                max_value=1_000_000,
+                value=42,
+                step=1,
+                key="laboratory_seed",
+            )
+
+        if signal_type == "Gradual pulse":
+            clean_signal = create_gradual_pulse(
+                signal_length,
+                pulse_start,
+                pulse_width,
+                amplitude,
+                edge_percent / 100.0,
+            )
+        elif signal_type == "Notched pulse":
+            clean_signal = create_notched_pulse(
+                signal_length,
+                pulse_start,
+                pulse_width,
+                amplitude,
+                edge_percent / 100.0,
+                notch_width_percent / 100.0,
+                notch_depth_percent / 100.0,
+            )
+        else:
+            clean_signal = create_precursor_notched_pulse(
+                signal_length,
+                pulse_start,
+                pulse_width,
+                amplitude,
+                edge_percent / 100.0,
+                notch_width_percent / 100.0,
+                notch_depth_percent / 100.0,
+                spike_count,
+                spike_height_percent / 100.0,
+            )
+        noisy_signal, _, _ = add_noise_at_snr(
+            clean_signal,
+            noise_type,
+            target_snr_db,
+            int(random_seed),
+        )
+
+        with st.spinner("Running LocalMax on the noisy signal..."):
+            laboratory_peak, laboratory_peaks = find_all_peaks(
+                tuple(np.round(noisy_signal, 12))
+            )
+
+        with plot_column:
+            clean_figure = plot_laboratory_signal(
+                clean_signal,
+                color="#4472C4",
+                rectangular=False,
+            )
+            st.pyplot(clean_figure, clear_figure=True, width="stretch")
+            plt.close(clean_figure)
+
+            noisy_figure = plot_laboratory_signal(
+                noisy_signal,
+                color="#4472C4",
+                peak=laboratory_peak,
+            )
+            st.pyplot(noisy_figure, clear_figure=True, width="stretch")
+            plt.close(noisy_figure)
+
+            if laboratory_peak is not None:
+                st.caption(
+                    "The orange area on the noisy signal is the interval "
+                    "selected by LocalMax."
+                )
+
+            with st.expander("Show top LocalMax results"):
+                st.dataframe(
+                    create_top_peaks_table(laboratory_peaks),
+                    hide_index=True,
+                    width="stretch",
+                )
+
+if signal_laboratory_active:
+    st.stop()
 
 if len(numbers) < 3:
     st.warning("Please enter at least 3 numbers.")
