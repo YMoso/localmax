@@ -347,7 +347,7 @@ def create_top_peaks_table(peaks):
                 "Peak index": peak["matrix_index"],
                 "Input start": peak["input_start_index"],
                 "Peak matrix value": round(peak["value"], 8),
-                "Peak prominence": round(peak["strength"], 8),
+                "Strengh": round(peak["strength"], 8),
             }
         )
 
