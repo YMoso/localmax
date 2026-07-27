@@ -11,7 +11,7 @@ import streamlit as st
 
 
 MAX_PLOT_POINTS = 1500
-TOP_PEAKS_TO_SHOW = 20
+TOP_PEAKS_TO_SHOW = 10
 MAX_EDITABLE_ROWS = 500
 
 
@@ -236,6 +236,7 @@ def edit_numbers_table(numbers, key):
                 "Number",
                 help="Edit, add, or delete values",
                 required=False,
+                format="%.8f",
             )
         },
         key=key,
@@ -257,14 +258,22 @@ def peak_key(peak):
 def find_all_peaks(numbers_tuple):
     numbers = np.asarray(numbers_tuple, dtype=float)
     number_count = len(numbers)
-    cumulative_sum = np.concatenate(([0.0], np.cumsum(numbers)))
+
+    # Match the Excel matrix: square every input value first, then sum
+    # those squares inside each moving window.
+    squared_values = numbers * numbers
+    cumulative_energy = np.concatenate(([0.0], np.cumsum(squared_values)))
+
     top_heap = []
     sequence_number = 0
 
-    # Larger groups have fewer than three rolling windows and cannot form a peak.
+    # A strict local peak needs a previous and a next window. Therefore,
+    # group sizes 1 through n - 2 are all the valid combinations.
     for group_size in range(1, number_count - 1):
-        window_sums = cumulative_sum[group_size:] - cumulative_sum[:-group_size]
-        squared_sums = window_sums * window_sums
+        squared_sums = (
+            cumulative_energy[group_size:]
+            - cumulative_energy[:-group_size]
+        )
 
         previous_values = squared_sums[:-2]
         current_values = squared_sums[1:-1]
@@ -337,9 +346,8 @@ def create_top_peaks_table(peaks):
                 "Group size": peak["group_size"],
                 "Peak index": peak["matrix_index"],
                 "Input start": peak["input_start_index"],
-                "Input end": peak["input_end_index"] + 1,
-                "Peak value": round(peak["value"], 3),
-                "Strength": round(peak["strength"], 3),
+                "Peak matrix value": round(peak["value"], 8),
+                "Peak prominence": round(peak["strength"], 8),
             }
         )
 
@@ -832,7 +840,7 @@ elif tab_laboratory.open:
                     "selected by LocalMax."
                 )
 
-            with st.expander("Show top LocalMax results"):
+            with st.expander("Show top 10 LocalMax matrix peaks"):
                 st.dataframe(
                     create_top_peaks_table(laboratory_peaks),
                     hide_index=True,
@@ -862,5 +870,5 @@ else:
     st.pyplot(fig_range, clear_figure=True)
     plt.close(fig_range)
 
-    with st.expander("Show top detected peaks"):
+    with st.expander("Show top 10 matrix peaks"):
         st.dataframe(create_top_peaks_table(all_peaks), hide_index=True)
