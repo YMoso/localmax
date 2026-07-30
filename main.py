@@ -267,32 +267,33 @@ def find_all_peaks(numbers_tuple):
     top_heap = []
     sequence_number = 0
 
-    # A strict local peak needs a previous and a next window. Therefore,
-    # group sizes 1 through n - 2 are all the valid combinations.
-    for group_size in range(1, number_count - 1):
+    # Compare each candidate with the values two positions before and after it.
+    # Five rolling windows are therefore required, so valid group sizes are
+    # 1 through n - 4.
+    for group_size in range(1, number_count - 3):
         squared_sums = (
             cumulative_energy[group_size:]
             - cumulative_energy[:-group_size]
         )
 
-        previous_values = squared_sums[:-2]
-        current_values = squared_sums[1:-1]
-        next_values = squared_sums[2:]
+        second_previous_values = squared_sums[:-4]
+        current_values = squared_sums[2:-2]
+        second_next_values = squared_sums[4:]
 
         local_peak_mask = (
-            (current_values > previous_values)
-            & (current_values > next_values)
+            (current_values > second_previous_values)
+            & (current_values > second_next_values)
         )
         relative_indices = np.flatnonzero(local_peak_mask)
 
         if relative_indices.size == 0:
             continue
 
-        matrix_indices = relative_indices + 1
+        matrix_indices = relative_indices + 2
         peak_values = current_values[relative_indices]
         strengths = (
-            peak_values - previous_values[relative_indices]
-            + peak_values - next_values[relative_indices]
+            peak_values - second_previous_values[relative_indices]
+            + peak_values - second_next_values[relative_indices]
         )
 
         candidate_count = min(TOP_PEAKS_TO_SHOW, relative_indices.size)
@@ -311,8 +312,8 @@ def find_all_peaks(numbers_tuple):
                 "group_size": group_size,
                 "matrix_index": matrix_index,
                 "value": float(peak_values[candidate_position]),
-                "previous": float(squared_sums[matrix_index - 1]),
-                "next": float(squared_sums[matrix_index + 1]),
+                "second_previous": float(squared_sums[matrix_index - 2]),
+                "second_next": float(squared_sums[matrix_index + 2]),
                 "strength": float(strengths[candidate_position]),
                 "input_start_index": matrix_index,
                 "input_end_index": matrix_index + group_size - 1,
@@ -850,13 +851,13 @@ elif tab_laboratory.open:
 if signal_laboratory_active:
     st.stop()
 
-if len(numbers) < 3:
-    st.warning("Please enter at least 3 numbers.")
+if len(numbers) < 5:
+    st.warning("Please enter at least 5 numbers.")
     st.stop()
 
-candidate_count = (len(numbers) - 2) * (len(numbers) - 1) // 2
+candidate_count = (len(numbers) - 4) * (len(numbers) - 3) // 2
 st.caption(
-    f"Checking all {len(numbers) - 2:,} peak-producing group sizes "
+    f"Checking all {len(numbers) - 4:,} peak-producing group sizes "
     f"and {candidate_count:,} candidate positions."
 )
 
