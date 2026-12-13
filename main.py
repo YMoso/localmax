@@ -58,8 +58,7 @@ def render_fig(fig):
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=120, bbox_inches="tight")
     plt.close(fig)
-    buf.seek(0)
-    st.image(buf, use_container_width=True)
+    st.image(buf.getvalue(), width="stretch")
 
 
 st.set_page_config(page_title="LocalMax", layout="wide")
@@ -82,7 +81,7 @@ with col_data:
         num_rows="dynamic",
         height=760,
         hide_index=True,
-        use_container_width=True,
+        width="stretch",
     )
     values = edited["wartość"].dropna().astype(float).to_numpy()
 
@@ -159,5 +158,5 @@ with col_main:
         st.dataframe(
             df_mat.style.apply(highlight_winner, axis=None).format("{:.2f}", na_rep="—"),
             height=350,
-            use_container_width=True,
+            width="stretch",
         )
