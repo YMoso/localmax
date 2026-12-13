@@ -1,6 +1,6 @@
+import io
 import matplotlib
 matplotlib.use("Agg")
-import io
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -24,7 +24,7 @@ def calculate_matrix_and_best(values):
 
         inside_avg = inside_sums / width
         outside_avg = outside_sums / (n - width)
-        scores = (inside_avg - outside_avg)
+        scores = (inside_avg - outside_avg) * np.sqrt(width * (n - width) / n)
 
         score_matrix[width - 1, :len(scores)] = scores
 
@@ -52,6 +52,14 @@ def default_100():
         + 12 * np.exp(-((x - 0.55) ** 2) / (2 * 0.06 ** 2))
     )
     return np.round(y, 2).tolist()
+
+
+def render_fig(fig):
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=120, bbox_inches="tight")
+    plt.close(fig)
+    buf.seek(0)
+    st.image(buf, use_container_width=True)
 
 
 st.set_page_config(page_title="LocalMax", layout="wide")
@@ -86,7 +94,7 @@ with col_main:
     x = np.arange(len(values))
 
     # --- 1. WYKRES SYGNAŁU ---
-    fig_sig, ax_sig = plt.subplots(figsize=(10, 3.4), dpi=120)
+    fig_sig, ax_sig = plt.subplots(figsize=(10, 3.4))
     ax_sig.plot(x, values, color="#4472C4", linewidth=1.5)
 
     if best:
@@ -97,12 +105,10 @@ with col_main:
     ax_sig.set_xlim(-0.5, len(values) - 0.5)
     ax_sig.grid(True, alpha=0.25)
     ax_sig.spines[["top", "right"]].set_visible(False)
-    fig_sig.tight_layout()
-    st.pyplot(fig_sig, clear_figure=True)
-    plt.close(fig_sig)
+    render_fig(fig_sig)
 
     # --- 2. MAPA CIEPŁA MACIERZY ---
-    fig_mat, ax_mat = plt.subplots(figsize=(10, 4.4), dpi=120)
+    fig_mat, ax_mat = plt.subplots(figsize=(10, 4.4))
     cmap = plt.cm.YlOrRd.copy()
     cmap.set_bad(color="#F4F5F7")
 
@@ -128,9 +134,7 @@ with col_main:
     yticks = np.linspace(0, len(values) - 2, min(6, len(values) - 1), dtype=int)
     ax_mat.set_yticks(yticks)
     ax_mat.set_yticklabels(yticks + 1)
-    fig_mat.tight_layout()
-    st.pyplot(fig_mat, clear_figure=True)
-    plt.close(fig_mat)
+    render_fig(fig_mat)
 
     # --- 3. TABELA LICZBOWA ---
     with st.expander("Tabela"):
