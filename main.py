@@ -1,10 +1,6 @@
-import io
-import matplotlib
-matplotlib.use("Agg")
-
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 
 
@@ -54,13 +50,6 @@ def default_100():
     return np.round(y, 2).tolist()
 
 
-def render_fig(fig):
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=120, bbox_inches="tight")
-    plt.close(fig)
-    st.image(buf.getvalue(), width="stretch")
-
-
 st.set_page_config(page_title="LocalMax", layout="wide")
 
 col_data, col_main = st.columns([1, 2.8], gap="large")
@@ -90,57 +79,95 @@ with col_main:
         st.stop()
 
     score_matrix, best = calculate_matrix_and_best(values)
-    x = np.arange(len(values))
+    n = len(values)
+    x = np.arange(n)
 
-    # --- 1. WYKRES SYGNAŁU ---
-    fig_sig, ax_sig = plt.subplots(figsize=(10, 3.4))
-    ax_sig.plot(x, values, color="#4472C4", linewidth=1.5)
+    # --- 1. WYKRES SYGNAŁU (PLOTLY) ---
+    fig_sig = go.Figure()
+    fig_sig.add_trace(
+        go.Scatter(
+            x=x,
+            y=values,
+            mode="lines",
+            line=dict(color="#4472C4", width=2),
+            hovertemplate="Indeks: %{x}<br>Wartość: %{y:.2f}<extra></extra>",
+        )
+    )
 
     if best:
         s, e = best["start"], best["end"]
-        ax_sig.axvspan(s - 0.5, e + 0.5, color="#ED7D31", alpha=0.22)
-        ax_sig.plot(x[s:e + 1], values[s:e + 1], color="#ED7D31", linewidth=2.2)
-
-    ax_sig.set_xlim(-0.5, len(values) - 0.5)
-    ax_sig.grid(True, alpha=0.25)
-    ax_sig.spines[["top", "right"]].set_visible(False)
-    render_fig(fig_sig)
-
-    # --- 2. MAPA CIEPŁA MACIERZY ---
-    fig_mat, ax_mat = plt.subplots(figsize=(10, 4.4))
-    cmap = plt.cm.YlOrRd.copy()
-    cmap.set_bad(color="#F4F5F7")
-
-    im = ax_mat.imshow(
-        score_matrix,
-        aspect="auto",
-        origin="upper",
-        cmap=cmap,
-        interpolation="nearest",
-    )
-    fig_mat.colorbar(im, ax=ax_mat, pad=0.02)
-
-    if best:
-        win_row = best["width"] - 1
-        win_col = best["start"]
-        ax_mat.axhline(win_row, color="#1F4E79", linestyle="--", linewidth=1, alpha=0.75)
-        ax_mat.axvline(win_col, color="#1F4E79", linestyle="--", linewidth=1, alpha=0.75)
-        ax_mat.scatter(
-            [win_col], [win_row],
-            s=110, facecolors="none", edgecolors="#1F4E79", linewidths=2.2, zorder=5,
+        fig_sig.add_vrect(
+            x0=s - 0.5,
+            x1=e + 0.5,
+            fillcolor="#ED7D31",
+            opacity=0.22,
+            line_width=0,
+        )
+        fig_sig.add_trace(
+            go.Scatter(
+                x=x[s:e + 1],
+                y=values[s:e + 1],
+                mode="lines",
+                line=dict(color="#ED7D31", width=3),
+                hovertemplate="Indeks: %{x}<br>Wartość: %{y:.2f}<extra></extra>",
+            )
         )
 
-    yticks = np.linspace(0, len(values) - 2, min(6, len(values) - 1), dtype=int)
-    ax_mat.set_yticks(yticks)
-    ax_mat.set_yticklabels(yticks + 1)
-    render_fig(fig_mat)
+    fig_sig.update_layout(
+        height=300,
+        margin=dict(l=10, r=10, t=10, b=10),
+        showlegend=False,
+        xaxis=dict(range=[-0.5, n - 0.5], showgrid=True, gridcolor="rgba(128,128,128,0.2)"),
+        yaxis=dict(showgrid=True, gridcolor="rgba(128,128,128,0.2)"),
+    )
+    st.plotly_chart(fig_sig, width="stretch", config={"displayModeBar": False})
+
+    # --- 2. MAPA CIEPŁA MACIERZY (PLOTLY) ---
+    widths = np.arange(1, n)
+    fig_mat = go.Figure(
+        data=go.Heatmap(
+            z=score_matrix,
+            x=x,
+            y=widths,
+            colorscale="YlOrRd",
+            hoverongaps=False,
+            hovertemplate="Start: %{x}<br>Szerokość: %{y}<br>Score: %{z:.2f}<extra></extra>",
+        )
+    )
+
+    if best:
+        win_row = best["width"]
+        win_col = best["start"]
+        fig_mat.add_hline(y=win_row, line_dash="dash", line_color="#1F4E79", line_width=1.2)
+        fig_mat.add_vline(x=win_col, line_dash="dash", line_color="#1F4E79", line_width=1.2)
+        fig_mat.add_trace(
+            go.Scatter(
+                x=[win_col],
+                y=[win_row],
+                mode="markers",
+                marker=dict(
+                    size=14,
+                    color="rgba(0,0,0,0)",
+                    line=dict(color="#1F4E79", width=2.5),
+                ),
+                hovertemplate=f"Zwycięzca<br>Start: {win_col}<br>Szerokość: {win_row}<br>Score: {best['score']:.2f}<extra></extra>",
+            )
+        )
+
+    fig_mat.update_layout(
+        height=380,
+        margin=dict(l=10, r=10, t=10, b=10),
+        showlegend=False,
+        yaxis=dict(autorange="reversed"),
+    )
+    st.plotly_chart(fig_mat, width="stretch", config={"displayModeBar": False})
 
     # --- 3. TABELA LICZBOWA ---
     with st.expander("Tabela"):
         df_mat = pd.DataFrame(
             score_matrix,
-            index=[f"Szer. {w}" for w in range(1, len(values))],
-            columns=[f"Pos {i}" for i in range(len(values))],
+            index=[f"Szer. {w}" for w in range(1, n)],
+            columns=[f"Pos {i}" for i in range(n)],
         )
 
         def highlight_winner(df):
