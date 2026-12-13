@@ -1,5 +1,6 @@
 import matplotlib
 matplotlib.use("Agg")
+import io
 
 import matplotlib.pyplot as plt
 import numpy as np
