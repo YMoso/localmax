@@ -20,7 +20,7 @@ def calculate_matrix_and_best(values):
 
         inside_avg = inside_sums / width
         outside_avg = outside_sums / (n - width)
-        scores = (inside_avg - outside_avg) * np.sqrt(width * (n - width) / n)
+        scores = (inside_avg - outside_avg)
 
         score_matrix[width - 1, :len(scores)] = scores
 
